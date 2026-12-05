@@ -42,7 +42,7 @@ contract SweepPermit2BatcherTest is Test {
     // ============================================================
 
     function setUp() public {
-        string memory rpc = vm.envOr("RPC_ETHEREUM", string("https://eth.llamarpc.com"));
+        string memory rpc = vm.envOr("RPC_ETHEREUM", string("https://ethereum-rpc.publicnode.com"));
         vm.createSelectFork(rpc);
 
         owner = makeAddr("owner");
@@ -355,6 +355,9 @@ contract SweepPermit2BatcherTest is Test {
     function test_rescueETH() public {
         vm.deal(address(batcher), 1 ether);
 
+        // makeAddr("owner") is a delegated EOA on mainnet; clear its code so the
+        // rescued ETH stays on the address instead of being forwarded.
+        vm.etch(owner, "");
         uint256 ownerBalanceBefore = owner.balance;
 
         vm.prank(owner);

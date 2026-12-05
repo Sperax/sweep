@@ -31,7 +31,7 @@ contract SweepFeeCollectorTest is Test {
     // ============================================================
 
     function setUp() public {
-        string memory rpc = vm.envOr("RPC_ETHEREUM", string("https://eth.llamarpc.com"));
+        string memory rpc = vm.envOr("RPC_ETHEREUM", string("https://ethereum-rpc.publicnode.com"));
         vm.createSelectFork(rpc);
 
         owner = makeAddr("owner");
@@ -101,11 +101,14 @@ contract SweepFeeCollectorTest is Test {
 
     function test_depositFee_ETH() public {
         uint256 amount = 1 ether;
+        // Read the constant before pranking: vm.prank applies to the next call,
+        // which would otherwise be ETH_ADDRESS() itself rather than depositFee.
+        address eth = collector.ETH_ADDRESS();
 
         vm.prank(depositor);
-        collector.depositFee{value: amount}(collector.ETH_ADDRESS(), amount, user);
+        collector.depositFee{value: amount}(eth, amount, user);
 
-        assertEq(collector.accumulatedFees(collector.ETH_ADDRESS()), amount);
+        assertEq(collector.accumulatedFees(eth), amount);
         assertEq(address(collector).balance, amount);
     }
 
@@ -349,18 +352,22 @@ contract SweepFeeCollectorTest is Test {
     function test_emergencyWithdraw_ETH() public {
         // Deposit ETH fees
         uint256 amount = 1 ether;
+        address eth = collector.ETH_ADDRESS();
         vm.prank(depositor);
-        collector.depositFee{value: amount}(collector.ETH_ADDRESS(), amount, user);
+        collector.depositFee{value: amount}(eth, amount, user);
 
         // Pause contract
         vm.prank(owner);
         collector.setPaused(true);
 
+        // makeAddr("treasury") is a delegated EOA on mainnet; clear its code so the
+        // withdrawn ETH stays on the address instead of being forwarded.
+        vm.etch(treasury, "");
         uint256 treasuryBalanceBefore = treasury.balance;
 
         // Emergency withdraw
         vm.prank(owner);
-        collector.emergencyWithdraw(collector.ETH_ADDRESS(), treasury);
+        collector.emergencyWithdraw(eth, treasury);
 
         assertEq(treasury.balance, treasuryBalanceBefore + amount);
     }

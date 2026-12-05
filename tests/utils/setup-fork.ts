@@ -104,14 +104,14 @@ export function getAnvilForkCommand(config: ForkConfig): string {
  */
 function getPublicRpcUrl(chain: Chain): string {
   const publicRpcs: Record<number, string> = {
-    1: "https://eth.llamarpc.com",
+    1: "https://ethereum-rpc.publicnode.com",
     42161: "https://arb1.arbitrum.io/rpc",
     137: "https://polygon-rpc.com",
     8453: "https://mainnet.base.org",
     10: "https://mainnet.optimism.io",
   };
   
-  return publicRpcs[chain.id] || "https://eth.llamarpc.com";
+  return publicRpcs[chain.id] || "https://ethereum-rpc.publicnode.com";
 }
 
 /**

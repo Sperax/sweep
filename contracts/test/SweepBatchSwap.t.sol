@@ -42,7 +42,7 @@ contract SweepBatchSwapTest is Test {
 
     function setUp() public {
         // Fork mainnet
-        string memory rpc = vm.envOr("RPC_ETHEREUM", string("https://eth.llamarpc.com"));
+        string memory rpc = vm.envOr("RPC_ETHEREUM", string("https://ethereum-rpc.publicnode.com"));
         vm.createSelectFork(rpc);
 
         // Setup accounts
@@ -283,7 +283,9 @@ contract SweepBatchSwapTest is Test {
 
         vm.startPrank(user);
         IERC20(WETH).approve(address(batchSwap), 0.5 ether);
-        IERC20(USDT).approve(address(batchSwap), 1000 * 1e6);
+        // USDT.approve returns no value, so a typed IERC20 call would revert on decode
+        (bool approved,) = USDT.call(abi.encodeWithSignature("approve(address,uint256)", address(batchSwap), 1000 * 1e6));
+        assertTrue(approved);
         
         uint256 balanceBefore = IERC20(USDC).balanceOf(user);
         batchSwap.batchSwap(params);
@@ -431,6 +433,9 @@ contract SweepBatchSwapTest is Test {
         // Send ETH to batcher
         vm.deal(address(batcher), 1 ether);
         
+        // makeAddr("owner") is a delegated EOA on mainnet; clear its code so the
+        // rescued ETH stays on the address instead of being forwarded.
+        vm.etch(owner, "");
         uint256 balanceBefore = owner.balance;
         
         // Rescue

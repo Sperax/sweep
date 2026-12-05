@@ -37,7 +37,7 @@ contract SweepFuzzTest is Test {
     // ============================================================
 
     function setUp() public {
-        string memory rpc = vm.envOr("RPC_ETHEREUM", string("https://eth.llamarpc.com"));
+        string memory rpc = vm.envOr("RPC_ETHEREUM", string("https://ethereum-rpc.publicnode.com"));
         vm.createSelectFork(rpc);
 
         owner = makeAddr("owner");
@@ -328,11 +328,13 @@ contract SweepFuzzTest is Test {
     function testFuzz_maxFee(uint256 amount) public {
         amount = bound(amount, 1, type(uint128).max);
 
+        uint256 maxFeeBps = batchSwap.MAX_FEE_BPS();
+
         vm.prank(owner);
-        batchSwap.setFee(batchSwap.MAX_FEE_BPS());
+        batchSwap.setFee(maxFeeBps);
 
         uint256 fee = batchSwap.calculateFee(amount);
-        uint256 expected = (amount * batchSwap.MAX_FEE_BPS()) / 10_000;
+        uint256 expected = (amount * maxFeeBps) / 10_000;
 
         assertEq(fee, expected);
         assertLe(fee, amount / 2); // Max 5% should be <= 50% of amount

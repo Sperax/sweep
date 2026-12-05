@@ -46,7 +46,7 @@ contract SweepDustSweeperTest is Test {
     // ============================================================
 
     function setUp() public {
-        string memory rpc = vm.envOr("RPC_ETHEREUM", string("https://eth.llamarpc.com"));
+        string memory rpc = vm.envOr("RPC_ETHEREUM", string("https://ethereum-rpc.publicnode.com"));
         vm.createSelectFork(rpc);
 
         owner = makeAddr("owner");
