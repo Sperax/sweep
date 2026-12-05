@@ -264,6 +264,8 @@ contract SweepDustSweeper is Ownable2Step, ReentrancyGuard {
         // Validate destination
         _validateDestination(params.destination, params.vaultAddress);
 
+        uint256[] memory inputSnapshot = _snapshotInputs(params.swaps);
+
         // Build and verify witness
         bytes32 swapsHash = keccak256(abi.encode(params.swaps));
         SweepWitness memory witness = SweepWitness({
@@ -287,6 +289,7 @@ contract SweepDustSweeper is Ownable2Step, ReentrancyGuard {
             params.minVaultSharesOut,
             params.recipient
         );
+        _refundLeftovers(params.swaps, inputSnapshot);
 
         // Increment nonce
         nonces[msg.sender]++;
@@ -321,6 +324,9 @@ contract SweepDustSweeper is Ownable2Step, ReentrancyGuard {
         // Validate destination
         _validateDestination(params.destination, params.vaultAddress);
 
+        uint256[] memory inputSnapshot = _snapshotInputs(params.swaps);
+        uint256 ethBefore = address(this).balance - msg.value;
+
         // Transfer tokens from user
         for (uint256 i = 0; i < params.tokensIn.length;) {
             if (params.tokensIn[i] != ETH_ADDRESS && params.amountsIn[i] > 0) {
@@ -343,6 +349,8 @@ contract SweepDustSweeper is Ownable2Step, ReentrancyGuard {
             params.minVaultSharesOut,
             params.recipient
         );
+        _refundLeftovers(params.swaps, inputSnapshot);
+        _refundETH(ethBefore);
 
         emit DustSwept(
             msg.sender,
@@ -371,6 +379,8 @@ contract SweepDustSweeper is Ownable2Step, ReentrancyGuard {
 
         // Validate destination
         _validateDestination(params.destination, params.vaultAddress);
+
+        uint256[] memory inputSnapshot = _snapshotInputs(params.swaps);
 
         // Execute permits and transfers
         for (uint256 i = 0; i < params.permits.length;) {
@@ -405,6 +415,7 @@ contract SweepDustSweeper is Ownable2Step, ReentrancyGuard {
             params.minVaultSharesOut,
             params.recipient
         );
+        _refundLeftovers(params.swaps, inputSnapshot);
 
         emit DustSwept(
             msg.sender,
@@ -478,9 +489,6 @@ contract SweepDustSweeper is Ownable2Step, ReentrancyGuard {
             unchecked { ++i; }
         }
 
-        // Execute batch swap
-        uint256 balanceBefore = _getBalance(outputToken);
-
         // Build batch swap params - output goes to this contract
         SweepBatchSwap.BatchSwapParams memory batchParams = SweepBatchSwap.BatchSwapParams({
             swaps: swaps,
@@ -489,7 +497,16 @@ contract SweepDustSweeper is Ownable2Step, ReentrancyGuard {
             deadline: block.timestamp
         });
 
-        result.totalSwapOutput = batchSwap.batchSwap(batchParams);
+        // ETH inputs are funded from the caller's msg.value, forwarded to the batch swap
+        result.totalSwapOutput = batchSwap.batchSwap{value: msg.value}(batchParams);
+
+        // Clear approvals so nothing stays spendable between calls
+        for (uint256 i = 0; i < swaps.length;) {
+            if (swaps[i].tokenIn != ETH_ADDRESS) {
+                IERC20(swaps[i].tokenIn).forceApprove(address(batchSwap), 0);
+            }
+            unchecked { ++i; }
+        }
 
         // Calculate fee
         result.feeAmount = feeCollector.calculateFee(result.totalSwapOutput);
@@ -524,6 +541,42 @@ contract SweepDustSweeper is Ownable2Step, ReentrancyGuard {
             if (result.vaultShares < minVaultSharesOut) revert InsufficientVaultShares();
 
             emit VaultDeposited(msg.sender, vaultAddress, result.netOutput, result.vaultShares);
+        }
+    }
+
+    /// @notice Record this contract's balance of each swap's input token before the caller's funds arrive
+    function _snapshotInputs(SweepBatchSwap.SwapParams[] calldata swaps)
+        internal
+        view
+        returns (uint256[] memory snapshot)
+    {
+        snapshot = new uint256[](swaps.length);
+        for (uint256 i = 0; i < swaps.length;) {
+            if (swaps[i].tokenIn != ETH_ADDRESS) {
+                snapshot[i] = IERC20(swaps[i].tokenIn).balanceOf(address(this));
+            }
+            unchecked { ++i; }
+        }
+    }
+
+    /// @notice Return to the caller any input token the swaps did not consume
+    function _refundLeftovers(SweepBatchSwap.SwapParams[] calldata swaps, uint256[] memory snapshot) internal {
+        for (uint256 i = 0; i < swaps.length;) {
+            if (swaps[i].tokenIn != ETH_ADDRESS) {
+                uint256 balance = IERC20(swaps[i].tokenIn).balanceOf(address(this));
+                if (balance > snapshot[i]) {
+                    IERC20(swaps[i].tokenIn).safeTransfer(msg.sender, balance - snapshot[i]);
+                }
+            }
+            unchecked { ++i; }
+        }
+    }
+
+    /// @notice Return ETH above `ethBefore` (unused msg.value or ETH a router handed back) to the caller
+    function _refundETH(uint256 ethBefore) internal {
+        uint256 balance = address(this).balance;
+        if (balance > ethBefore) {
+            _transfer(ETH_ADDRESS, msg.sender, balance - ethBefore);
         }
     }
 

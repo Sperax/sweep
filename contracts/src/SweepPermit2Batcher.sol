@@ -152,6 +152,8 @@ contract SweepPermit2Batcher is Ownable, ReentrancyGuard {
         if (params.recipient == address(0)) revert ZeroAddress();
         if (params.swaps.length == 0) revert LengthMismatch();
 
+        uint256[] memory inputSnapshot = _snapshotInputs(params.swaps);
+
         // Verify swaps hash matches witness
         bytes32 swapsHash = keccak256(abi.encode(params.swaps));
         
@@ -198,6 +200,7 @@ contract SweepPermit2Batcher is Ownable, ReentrancyGuard {
 
         // Execute swaps
         totalOutput = _executeSwaps(params.swaps, params.outputToken, params.recipient, params.deadline);
+        _refundLeftovers(params.swaps, inputSnapshot);
 
         if (totalOutput < params.minTotalOutput) revert InsufficientOutput();
 
@@ -227,6 +230,8 @@ contract SweepPermit2Batcher is Ownable, ReentrancyGuard {
         if (recipient == address(0)) revert ZeroAddress();
         if (permits.length == 0 || swaps.length == 0) revert LengthMismatch();
 
+        uint256[] memory inputSnapshot = _snapshotInputs(swaps);
+
         // Execute permits and transfers
         for (uint256 i = 0; i < permits.length;) {
             ERC2612Permit calldata p = permits[i];
@@ -254,6 +259,7 @@ contract SweepPermit2Batcher is Ownable, ReentrancyGuard {
 
         // Execute swaps
         totalOutput = _executeSwaps(swaps, outputToken, recipient, deadline);
+        _refundLeftovers(swaps, inputSnapshot);
 
         if (totalOutput < minTotalOutput) revert InsufficientOutput();
 
@@ -263,7 +269,10 @@ contract SweepPermit2Batcher is Ownable, ReentrancyGuard {
         emit BatchExecuted(msg.sender, permits.length, outputToken, totalOutput, nonce);
     }
 
-    /// @notice Execute swaps only (tokens already transferred)
+    /// @notice Execute swaps using tokens pulled from the caller's own allowance
+    /// @dev Pulls exactly each swap's `amountIn` from `msg.sender`. It never spends tokens this contract
+    ///      already holds, so funds left behind by someone else cannot be swapped to an arbitrary recipient.
+    ///      Unspent input is refunded to the caller.
     /// @param swaps Array of swap parameters
     /// @param outputToken Output token address
     /// @param minTotalOutput Minimum total output
@@ -280,7 +289,15 @@ contract SweepPermit2Batcher is Ownable, ReentrancyGuard {
         if (block.timestamp > deadline) revert DeadlineExpired();
         if (recipient == address(0)) revert ZeroAddress();
 
+        uint256[] memory inputSnapshot = _snapshotInputs(swaps);
+
+        for (uint256 i = 0; i < swaps.length;) {
+            IERC20(swaps[i].tokenIn).safeTransferFrom(msg.sender, address(this), swaps[i].amountIn);
+            unchecked { ++i; }
+        }
+
         totalOutput = _executeSwaps(swaps, outputToken, recipient, deadline);
+        _refundLeftovers(swaps, inputSnapshot);
 
         if (totalOutput < minTotalOutput) revert InsufficientOutput();
     }
@@ -322,6 +339,44 @@ contract SweepPermit2Batcher is Ownable, ReentrancyGuard {
 
         // Execute batch swap
         totalOutput = batchSwap.batchSwap(batchParams);
+
+        // Clear approvals so nothing stays spendable between calls
+        for (uint256 i = 0; i < swaps.length;) {
+            if (swaps[i].tokenIn != SweepBatchSwap(payable(address(batchSwap))).ETH_ADDRESS()) {
+                IERC20(swaps[i].tokenIn).forceApprove(address(batchSwap), 0);
+            }
+            unchecked { ++i; }
+        }
+    }
+
+    /// @notice Record this contract's balance of each swap's input token before the caller's funds arrive
+    function _snapshotInputs(SweepBatchSwap.SwapParams[] calldata swaps)
+        internal
+        view
+        returns (uint256[] memory snapshot)
+    {
+        snapshot = new uint256[](swaps.length);
+        address eth = SweepBatchSwap(payable(address(batchSwap))).ETH_ADDRESS();
+        for (uint256 i = 0; i < swaps.length;) {
+            if (swaps[i].tokenIn != eth) {
+                snapshot[i] = IERC20(swaps[i].tokenIn).balanceOf(address(this));
+            }
+            unchecked { ++i; }
+        }
+    }
+
+    /// @notice Return to the caller any input token the swaps did not consume
+    function _refundLeftovers(SweepBatchSwap.SwapParams[] calldata swaps, uint256[] memory snapshot) internal {
+        address eth = SweepBatchSwap(payable(address(batchSwap))).ETH_ADDRESS();
+        for (uint256 i = 0; i < swaps.length;) {
+            if (swaps[i].tokenIn != eth) {
+                uint256 balance = IERC20(swaps[i].tokenIn).balanceOf(address(this));
+                if (balance > snapshot[i]) {
+                    IERC20(swaps[i].tokenIn).safeTransfer(msg.sender, balance - snapshot[i]);
+                }
+            }
+            unchecked { ++i; }
+        }
     }
 
     // ============================================================

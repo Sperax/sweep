@@ -108,6 +108,7 @@ contract SweepBatchSwap is Ownable, ReentrancyGuard {
     error ZeroAddress();
     error ZeroAmount();
     error TransferFailed();
+    error InsufficientETH();
 
     // ============================================================
     // MODIFIERS
@@ -140,8 +141,11 @@ contract SweepBatchSwap is Ownable, ReentrancyGuard {
     // ============================================================
 
     /// @notice Execute a batch of swaps
+    /// @dev Output is measured as the balance delta of `outputToken` across the call, so tokens or ETH
+    ///      already held by this contract are never paid out. ETH inputs are paid from `msg.value`;
+    ///      unused ETH and unspent ERC20 input (partial fills) are refunded to the caller.
     /// @param params Batch swap parameters
-    /// @return totalOutput Total amount of output token received
+    /// @return totalOutput Total amount of output token received by the recipient after fees
     function batchSwap(BatchSwapParams calldata params)
         external
         payable
@@ -154,49 +158,49 @@ contract SweepBatchSwap is Ownable, ReentrancyGuard {
         if (params.recipient == address(0)) revert ZeroAddress();
 
         uint256 swapCount = params.swaps.length;
+        address outputToken = params.outputToken;
 
-        // Execute each swap
+        // Balance excluding this call's msg.value, so ETH sent in is never counted as output
+        uint256 outputBefore = _getBalance(outputToken) - (outputToken == ETH_ADDRESS ? msg.value : 0);
+        uint256 ethBudget = msg.value;
+
         for (uint256 i = 0; i < swapCount;) {
             SwapParams calldata swap = params.swaps[i];
-            
-            uint256 amountOut = _executeSwap(swap);
-            
-            emit SwapExecuted(
-                msg.sender,
-                swap.tokenIn,
-                swap.tokenOut,
-                swap.amountIn,
-                amountOut,
-                swap.router
-            );
+            if (swap.tokenOut != outputToken) revert InvalidParams();
+
+            uint256 amountOut;
+            (amountOut, ethBudget) = _executeSwap(swap, ethBudget);
+
+            emit SwapExecuted(msg.sender, swap.tokenIn, swap.tokenOut, swap.amountIn, amountOut, swap.router);
 
             unchecked {
                 ++i;
             }
         }
 
-        // Calculate total output
-        totalOutput = _getBalance(params.outputToken);
+        _refundETH(ethBudget);
+
+        totalOutput = _getBalance(outputToken) - outputBefore;
 
         // Take fee
         uint256 feeAmount = 0;
         if (feeBps > 0 && totalOutput > 0) {
             feeAmount = (totalOutput * feeBps) / MAX_BPS;
             totalOutput -= feeAmount;
-            _transfer(params.outputToken, feeCollector, feeAmount);
+            _transfer(outputToken, feeCollector, feeAmount);
         }
 
         // Transfer output to recipient
         if (totalOutput > 0) {
-            _transfer(params.outputToken, params.recipient, totalOutput);
+            _transfer(outputToken, params.recipient, totalOutput);
         }
 
-        emit BatchSwapExecuted(msg.sender, swapCount, params.outputToken, totalOutput, feeAmount);
+        emit BatchSwapExecuted(msg.sender, swapCount, outputToken, totalOutput, feeAmount);
     }
 
     /// @notice Execute a single swap
     /// @param swap Swap parameters
-    /// @return amountOut Amount of output token received
+    /// @return amountOut Amount of output token received by the caller after fees
     function singleSwap(SwapParams calldata swap)
         external
         payable
@@ -204,7 +208,9 @@ contract SweepBatchSwap is Ownable, ReentrancyGuard {
         whenNotPaused
         returns (uint256 amountOut)
     {
-        amountOut = _executeSwap(swap);
+        uint256 ethBudget;
+        (amountOut, ethBudget) = _executeSwap(swap, msg.value);
+        _refundETH(ethBudget);
 
         // Take fee
         uint256 feeAmount = 0;
@@ -226,52 +232,59 @@ contract SweepBatchSwap is Ownable, ReentrancyGuard {
 
     /// @notice Execute a single swap internally
     /// @param swap Swap parameters
-    /// @return amountOut Amount received
-    function _executeSwap(SwapParams calldata swap) internal returns (uint256 amountOut) {
+    /// @param ethBudget ETH from the caller's msg.value not yet committed to a swap
+    /// @return amountOut Amount of tokenOut received (balance delta)
+    /// @return ethBudgetAfter ETH left in the caller's budget after this swap
+    function _executeSwap(SwapParams calldata swap, uint256 ethBudget)
+        internal
+        returns (uint256 amountOut, uint256 ethBudgetAfter)
+    {
         if (!approvedRouters[swap.router]) revert RouterNotApproved();
         if (swap.amountIn == 0) revert ZeroAmount();
+        if (swap.tokenIn == swap.tokenOut) revert InvalidParams();
 
         uint256 balanceBefore = _getBalance(swap.tokenOut);
+        ethBudgetAfter = ethBudget;
 
-        // Handle token input
         if (swap.tokenIn == ETH_ADDRESS) {
-            // ETH swap - value should be sent with tx
+            // ETH input is paid from the caller's msg.value only, never from this contract's own balance
+            if (swap.amountIn > ethBudget) revert InsufficientETH();
+            ethBudgetAfter = ethBudget - swap.amountIn;
+
+            uint256 ethBefore = address(this).balance - swap.amountIn;
+            (bool ok,) = swap.router.call{value: swap.amountIn}(swap.routerData);
+            if (!ok) revert SwapFailed();
+
+            // ETH a router sends back on a partial fill returns to the caller's budget
+            uint256 ethAfter = address(this).balance;
+            if (ethAfter > ethBefore) ethBudgetAfter += ethAfter - ethBefore;
         } else {
-            // ERC20 swap - transfer tokens from user
+            uint256 inputBefore = IERC20(swap.tokenIn).balanceOf(address(this));
             IERC20(swap.tokenIn).safeTransferFrom(msg.sender, address(this), swap.amountIn);
-            
-            // Approve router if needed
-            _approveIfNeeded(swap.tokenIn, swap.router, swap.amountIn);
+
+            // Approve exactly what this swap may take, and clear it afterwards
+            IERC20(swap.tokenIn).forceApprove(swap.router, swap.amountIn);
+            (bool ok,) = swap.router.call(swap.routerData);
+            IERC20(swap.tokenIn).forceApprove(swap.router, 0);
+            if (!ok) revert SwapFailed();
+
+            // Refund input the router did not consume
+            uint256 inputAfter = IERC20(swap.tokenIn).balanceOf(address(this));
+            if (inputAfter > inputBefore) {
+                IERC20(swap.tokenIn).safeTransfer(msg.sender, inputAfter - inputBefore);
+            }
         }
 
-        // Execute swap on router
-        uint256 value = swap.tokenIn == ETH_ADDRESS ? swap.amountIn : 0;
-        
-        // Execute the swap call
-        (bool success,) = swap.router.call{value: value}(swap.routerData);
-        
-        if (!success) revert SwapFailed();
-
-        // Calculate amount out
-        uint256 balanceAfter = _getBalance(swap.tokenOut);
-        amountOut = balanceAfter - balanceBefore;
-
+        amountOut = _getBalance(swap.tokenOut) - balanceBefore;
         if (amountOut < swap.minAmountOut) revert InsufficientOutput();
     }
 
-    /// @notice Approve token for router if needed
-    /// @param token Token address
-    /// @param spender Spender address
-    /// @param amount Amount to approve
-    function _approveIfNeeded(address token, address spender, uint256 amount) internal {
-        uint256 currentAllowance = IERC20(token).allowance(address(this), spender);
-        if (currentAllowance < amount) {
-            // Reset allowance first (for tokens like USDT)
-            if (currentAllowance > 0) {
-                IERC20(token).forceApprove(spender, 0);
-            }
-            IERC20(token).forceApprove(spender, type(uint256).max);
-        }
+    /// @notice Return unused ETH to the caller
+    /// @param amount Amount of ETH to refund
+    function _refundETH(uint256 amount) internal {
+        if (amount == 0) return;
+        (bool success,) = msg.sender.call{value: amount}("");
+        if (!success) revert TransferFailed();
     }
 
     /// @notice Get balance of token or ETH
