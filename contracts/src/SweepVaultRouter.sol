@@ -311,7 +311,7 @@ contract SweepVaultRouter is Ownable2Step, ReentrancyGuard {
         address lido = lidoAddresses[block.chainid];
         if (lido == address(0)) revert UnsupportedChain();
 
-        sharesOut = ILido(lido).submit{value: msg.value}(address(0));
+        sharesOut = _submitToLido(lido, msg.value);
 
         if (sharesOut < minSharesOut) revert InsufficientOutput();
 
@@ -458,11 +458,22 @@ contract SweepVaultRouter is Ownable2Step, ReentrancyGuard {
         uint256 amount,
         address recipient
     ) internal returns (uint256 sharesOut) {
-        sharesOut = ILido(lido).submit{value: amount}(address(0));
+        sharesOut = _submitToLido(lido, amount);
 
         if (recipient != address(this) && sharesOut > 0) {
             ILido(lido).transfer(recipient, sharesOut);
         }
+    }
+
+    /// @notice Stake ETH with Lido and return the stETH actually received
+    /// @dev Lido's submit() returns shares, which are worth more than one stETH
+    ///      each, so using its return value as a stETH amount leaves the rest
+    ///      stranded in this contract and fails slippage checks. The balance
+    ///      delta is the real stETH amount.
+    function _submitToLido(address lido, uint256 amount) internal returns (uint256 stETHReceived) {
+        uint256 balanceBefore = ILido(lido).balanceOf(address(this));
+        ILido(lido).submit{value: amount}(address(0));
+        stETHReceived = ILido(lido).balanceOf(address(this)) - balanceBefore;
     }
 
     /// @notice Deposit ETH to Lido and wrap to wstETH
@@ -475,7 +486,7 @@ contract SweepVaultRouter is Ownable2Step, ReentrancyGuard {
         if (lido == address(0)) revert UnsupportedChain();
 
         // First stake ETH to get stETH
-        uint256 stETHAmount = ILido(lido).submit{value: amount}(address(0));
+        uint256 stETHAmount = _submitToLido(lido, amount);
 
         // Approve wstETH to wrap stETH
         ILido(lido).approve(wstETH, stETHAmount);

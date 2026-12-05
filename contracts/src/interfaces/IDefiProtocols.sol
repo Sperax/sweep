@@ -163,7 +163,7 @@ interface IBeefyVault {
 interface ILido {
     /// @notice Submit ETH for staking
     /// @param referral Referral address (can be zero)
-    /// @return amount Amount of stETH received
+    /// @return amount Shares minted, NOT the stETH amount (compare balanceOf before and after)
     function submit(address referral) external payable returns (uint256 amount);
 
     /// @notice Returns the amount of stETH tokens owned by the account

@@ -46,7 +46,7 @@ contract SweepVaultRouterTest is Test {
     // ============================================================
 
     function setUp() public {
-        string memory rpc = vm.envOr("RPC_ETHEREUM", string("https://eth.llamarpc.com"));
+        string memory rpc = vm.envOr("RPC_ETHEREUM", string("https://ethereum-rpc.publicnode.com"));
         vm.createSelectFork(rpc);
 
         owner = makeAddr("owner");
@@ -191,6 +191,8 @@ contract SweepVaultRouterTest is Test {
         assertGt(stETHAfter, stETHBefore);
         // stETH should be ~1:1 with ETH
         assertApproxEqRel(sharesOut, amount, 0.01e18);
+        // Nothing may be left behind in the router (stETH rounds by 1-2 wei)
+        assertLe(IERC20(STETH).balanceOf(address(router)), 2);
     }
 
     function test_depositToLido_reverts_zeroAmount() public {
@@ -489,10 +491,14 @@ contract SweepVaultRouterTest is Test {
     function test_rescueETH() public {
         vm.deal(address(router), 1 ether);
 
+        // makeAddr("owner") is a delegated EOA on mainnet, so its code would
+        // forward the rescued ETH. Clear it so the test sees plain-EOA behaviour.
+        vm.etch(owner, "");
         uint256 ownerBalanceBefore = owner.balance;
+        address eth = router.ETH_ADDRESS();
 
         vm.prank(owner);
-        router.rescueTokens(router.ETH_ADDRESS(), owner, 1 ether);
+        router.rescueTokens(eth, owner, 1 ether);
 
         assertEq(owner.balance, ownerBalanceBefore + 1 ether);
     }
