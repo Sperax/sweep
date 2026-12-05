@@ -15,7 +15,7 @@ export const SUPPORTED_CHAINS: UIChain[] = [
     icon: "Ξ",
     nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
     blockExplorerUrl: "https://etherscan.io",
-    rpcUrl: "https://eth.llamarpc.com",
+    rpcUrl: process.env.NEXT_PUBLIC_ETH_RPC || "https://ethereum-rpc.publicnode.com",
   },
   {
     id: 8453,
@@ -24,7 +24,7 @@ export const SUPPORTED_CHAINS: UIChain[] = [
     icon: "🔵",
     nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
     blockExplorerUrl: "https://basescan.org",
-    rpcUrl: "https://base.llamarpc.com",
+    rpcUrl: process.env.NEXT_PUBLIC_BASE_RPC || "https://base-rpc.publicnode.com",
   },
   {
     id: 42161,
@@ -42,7 +42,7 @@ export const SUPPORTED_CHAINS: UIChain[] = [
     icon: "🟣",
     nativeCurrency: { name: "MATIC", symbol: "MATIC", decimals: 18 },
     blockExplorerUrl: "https://polygonscan.com",
-    rpcUrl: "https://polygon.llamarpc.com",
+    rpcUrl: process.env.NEXT_PUBLIC_POLYGON_RPC || "https://polygon-bor-rpc.publicnode.com",
   },
   {
     id: 56,

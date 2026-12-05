@@ -30,10 +30,10 @@ export const config = createConfig({
     injectedConnector,
   ],
   transports: {
-    [mainnet.id]: http(process.env.NEXT_PUBLIC_ETH_RPC || "https://eth.llamarpc.com"),
-    [base.id]: http(process.env.NEXT_PUBLIC_BASE_RPC || "https://base.llamarpc.com"),
+    [mainnet.id]: http(process.env.NEXT_PUBLIC_ETH_RPC || "https://ethereum-rpc.publicnode.com"),
+    [base.id]: http(process.env.NEXT_PUBLIC_BASE_RPC || "https://base-rpc.publicnode.com"),
     [arbitrum.id]: http(process.env.NEXT_PUBLIC_ARB_RPC || "https://arb1.arbitrum.io/rpc"),
-    [polygon.id]: http(process.env.NEXT_PUBLIC_POLYGON_RPC || "https://polygon.llamarpc.com"),
+    [polygon.id]: http(process.env.NEXT_PUBLIC_POLYGON_RPC || "https://polygon-bor-rpc.publicnode.com"),
     [bsc.id]: http(process.env.NEXT_PUBLIC_BSC_RPC || "https://bsc-dataseed.binance.org"),
     [linea.id]: http(process.env.NEXT_PUBLIC_LINEA_RPC || "https://rpc.linea.build"),
   },
