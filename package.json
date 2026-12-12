@@ -54,7 +54,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
-    "@vitest/coverage-v8": "^4.0.17",
+    "@vitest/coverage-v8": "^5.1.2",
     "@vitest/ui": "^4.0.17",
     "drizzle-kit": "^1.0.0-beta.9-e89174b",
     "eslint": "^9.0.0",
