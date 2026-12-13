@@ -35,7 +35,7 @@ jobs:
 
       - name: Extract metadata for API
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-api
           tags: |
@@ -57,7 +57,7 @@ jobs:
 
       - name: Extract metadata for Workers
         id: meta-workers
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}-workers
           tags: |
