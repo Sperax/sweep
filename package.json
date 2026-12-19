@@ -57,7 +57,7 @@
     "@vitest/coverage-v8": "^5.1.2",
     "@vitest/ui": "^4.0.17",
     "drizzle-kit": "^1.0.0-rc.6",
-    "eslint": "^9.0.0",
+    "eslint": "^10.17.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
