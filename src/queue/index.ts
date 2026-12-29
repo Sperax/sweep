@@ -379,24 +379,21 @@ export async function scheduleSubscriptionMonitorCron(): Promise<void> {
   const queues = getQueues();
   const monitorQueue = queues[QUEUE_NAMES.SUBSCRIPTION_MONITOR];
 
-  // Remove any existing repeatable jobs first
-  const existingJobs = await monitorQueue.getRepeatableJobs();
-  for (const job of existingJobs) {
-    if (job.name === "monitor") {
-      await monitorQueue.removeRepeatableByKey(job.key);
+  const schedulerId = "subscription-monitor-cron";
+
+  // Remove schedules stored under any other ID (including repeatable jobs created
+  // by BullMQ 5), otherwise the monitor would run more than once per interval
+  const existingSchedulers = await monitorQueue.getJobSchedulers();
+  for (const scheduler of existingSchedulers) {
+    if (scheduler.name === "monitor" && scheduler.key !== schedulerId) {
+      await monitorQueue.removeJobScheduler(scheduler.key);
     }
   }
 
-  // Add repeatable job that runs every 15 minutes
-  await monitorQueue.add(
-    "monitor",
-    { batchId: "cron" },
-    {
-      repeat: {
-        pattern: "*/15 * * * *", // Every 15 minutes
-      },
-      jobId: "subscription-monitor-cron",
-    }
+  await monitorQueue.upsertJobScheduler(
+    schedulerId,
+    { pattern: "*/15 * * * *" }, // Every 15 minutes
+    { name: "monitor", data: { batchId: "cron" } }
   );
 
   console.log("[Queue] Scheduled subscription monitor cron job (every 15 minutes)");
