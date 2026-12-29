@@ -412,60 +412,61 @@ export function createTestQuote(overrides: Partial<{
 // Setup Mocks Before Tests
 // ============================================================
 
+// vitest hoists vi.mock and rejects it anywhere but the top level.
+// Mock the redis module
+vi.mock("../src/utils/redis.js", () => ({
+  getRedis: () => mockRedis,
+  cacheGet: async (key: string) => {
+    const value = await mockRedis.get!(key);
+    return value ? JSON.parse(value) : null;
+  },
+  cacheSet: async (key: string, value: any, ttl?: number) => {
+    if (ttl) {
+      await mockRedis.setex!(key, ttl, JSON.stringify(value));
+    } else {
+      await mockRedis.set!(key, JSON.stringify(value));
+    }
+  },
+  cacheGetOrFetch: async (key: string, fetcher: () => Promise<any>, ttl?: number) => {
+    const cached = await mockRedis.get!(key);
+    if (cached) return JSON.parse(cached);
+    const value = await fetcher();
+    if (ttl) {
+      await mockRedis.setex!(key, ttl, JSON.stringify(value));
+    } else {
+      await mockRedis.set!(key, JSON.stringify(value));
+    }
+    return value;
+  },
+}));
+
+// Mock the database module
+vi.mock("../src/db/index.js", () => ({
+  getDb: () => createMockDbClient(),
+  getClient: () => createMockDbClient(),
+  users: { id: "id", walletAddress: "walletAddress" },
+  sweeps: { id: "id" },
+  sweepQuotes: { id: "id" },
+}));
+
+// Mock services
+vi.mock("../src/services/price.service.js", () => mockPriceService);
+vi.mock("../src/services/validation.service.js", () => mockValidationService);
+vi.mock("../src/services/wallet.service.js", () => mockWalletService);
+
+// Mock queue
+vi.mock("../src/queue/index.js", () => ({
+  ...mockQueue,
+  QUEUE_NAMES: {
+    WALLET_SCAN: "wallet-scan",
+    SWEEP_EXECUTE: "sweep-execute",
+    PRICE_UPDATE: "price-update",
+  },
+}));
+
 beforeAll(async () => {
   // Create mock Redis
   mockRedis = createMockRedis();
-  
-  // Mock the redis module
-  vi.mock("../src/utils/redis.js", () => ({
-    getRedis: () => mockRedis,
-    cacheGet: async (key: string) => {
-      const value = await mockRedis.get!(key);
-      return value ? JSON.parse(value) : null;
-    },
-    cacheSet: async (key: string, value: any, ttl?: number) => {
-      if (ttl) {
-        await mockRedis.setex!(key, ttl, JSON.stringify(value));
-      } else {
-        await mockRedis.set!(key, JSON.stringify(value));
-      }
-    },
-    cacheGetOrFetch: async (key: string, fetcher: () => Promise<any>, ttl?: number) => {
-      const cached = await mockRedis.get!(key);
-      if (cached) return JSON.parse(cached);
-      const value = await fetcher();
-      if (ttl) {
-        await mockRedis.setex!(key, ttl, JSON.stringify(value));
-      } else {
-        await mockRedis.set!(key, JSON.stringify(value));
-      }
-      return value;
-    },
-  }));
-  
-  // Mock the database module
-  vi.mock("../src/db/index.js", () => ({
-    getDb: () => createMockDbClient(),
-    getClient: () => createMockDbClient(),
-    users: { id: "id", walletAddress: "walletAddress" },
-    sweeps: { id: "id" },
-    sweepQuotes: { id: "id" },
-  }));
-  
-  // Mock services
-  vi.mock("../src/services/price.service.js", () => mockPriceService);
-  vi.mock("../src/services/validation.service.js", () => mockValidationService);
-  vi.mock("../src/services/wallet.service.js", () => mockWalletService);
-  
-  // Mock queue
-  vi.mock("../src/queue/index.js", () => ({
-    ...mockQueue,
-    QUEUE_NAMES: {
-      WALLET_SCAN: "wallet-scan",
-      SWEEP_EXECUTE: "sweep-execute",
-      PRICE_UPDATE: "price-update",
-    },
-  }));
   
   console.log("✓ Test setup complete");
 });
